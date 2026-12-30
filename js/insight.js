@@ -2,238 +2,249 @@
  * Insight search plugin
  * @author PPOffice { @link https://github.com/ppoffice }
  */
-(function ($, CONFIG) {
-    var $main = $('.ins-search');
-    var $input = $main.find('.ins-search-input');
-    var $wrapper = $main.find('.ins-section-wrapper');
-    var $container = $main.find('.ins-section-container');
-    $main.parent().remove('.ins-search');
-    $('body').append($main);
+// eslint-disable-next-line no-unused-vars
+function loadInsight(config, translation) {
+  const search = window.searchInsight;
+  const $main = $('.searchbox');
+  let $input, $container;
+  const controller = window.loadSearchbox($main, {
+    touch: true,
+    onDestroy: () => {
+      $(document).off('.insightSearch');
+      $input.off('.insightSearch');
+    },
+    onKeyDown: (e) => {
+      switch (e.keyCode) {
+        case 38: // UP
+          selectItemByDiff(-1);
+          break;
+        case 40: // DOWN
+          selectItemByDiff(1);
+          break;
+        case 13: // ENTER
+          gotoLink($container.find('.searchbox-result-item.active').eq(0));
+          break;
+      }
+    },
+  });
 
-    function section (title) {
-        return $('<section>').addClass('ins-section')
-            .append($('<header>').addClass('ins-section-header').text(title));
-    }
+  // Replacing the controller disposes the previous engine, which may remove its input widget.
+  // Both search views keep this header container; Insight owns a plain text input inside it.
+  $input = $main.find('.searchbox-input');
+  if (!$input.length) {
+    $input = $('<input>').attr({
+      type: 'text',
+      class: 'searchbox-input',
+      placeholder: translation.hint,
+    });
+    $main.find('.searchbox-header .searchbox-input-container').first().append($input);
+  }
+  $container = $main.find('.searchbox-body');
+  if ($main.hasClass('show')) $input.focus();
 
-    function searchItem (icon, title, slug, preview, url) {
-        return $('<div>').addClass('ins-selectable').addClass('ins-search-item')
-            .append($('<header>').append($('<i>').addClass('fa').addClass('fa-' + icon))
-                .append($('<span>').addClass('ins-title').text(title != null && title !== '' ? title : CONFIG.TRANSLATION['UNTITLED']))
-                .append(slug ? $('<span>').addClass('ins-slug').text(slug) : null))
-            .append(preview ? $('<p>').addClass('ins-search-preview').text(preview) : null)
-            .attr('data-url', url);
-    }
+  function section(title) {
+    return $('<section>').addClass('searchbox-result-section').append($('<header>').text(title));
+  }
 
-    function sectionFactory (type, array) {
-        var sectionTitle;
-        var $searchItems;
-        if (array.length === 0) return null;
-        sectionTitle = CONFIG.TRANSLATION[type];
-        switch (type) {
-            case 'POSTS':
-            case 'PAGES':
-                $searchItems = array.map(function (item) {
-                    // Use config.root instead of permalink to fix url issue
-                    return searchItem('file', item.title, null, item.text.slice(0, 150), item.link);
-                });
-                break;
-            case 'CATEGORIES':
-            case 'TAGS':
-                $searchItems = array.map(function (item) {
-                    return searchItem(type === 'CATEGORIES' ? 'folder' : 'tag', item.name, item.slug, null, item.link);
-                });
-                break;
-            default:
-                return null;
-        }
-        return section(sectionTitle).append($searchItems);
-    }
+  function merge(ranges) {
+    let last;
+    const result = [];
 
-    function parseKeywords (keywords) {
-        return keywords.split(' ').filter(function (keyword) {
-            return !!keyword;
-        }).map(function (keyword) {
-            return keyword.toUpperCase();
-        });
-    }
-
-    /**
-     * Judge if a given post/page/category/tag contains all of the keywords.
-     * @param Object            obj     Object to be weighted
-     * @param Array<String>     fields  Object's fields to find matches
-     */
-    function filter (keywords, obj, fields) {
-        var keywordArray = parseKeywords(keywords);
-        var containKeywords = keywordArray.filter(function (keyword) {
-            var containFields = fields.filter(function (field) {
-                if (!obj.hasOwnProperty(field))
-                    return false;
-                if (obj[field].toUpperCase().indexOf(keyword) > -1)
-                    return true;
-            });
-            if (containFields.length > 0)
-                return true;
-            return false;
-        });
-        return containKeywords.length === keywordArray.length;
-    }
-
-    function filterFactory (keywords) {
-        return {
-            POST: function (obj) {
-                return filter(keywords, obj, ['title', 'text']);
-            },
-            PAGE: function (obj) {
-                return filter(keywords, obj, ['title', 'text']);
-            },
-            CATEGORY: function (obj) {
-                return filter(keywords, obj, ['name', 'slug']);
-            },
-            TAG: function (obj) {
-                return filter(keywords, obj, ['name', 'slug']);
-            }
-        };
-    }
-
-    /**
-     * Calculate the weight of a matched post/page/category/tag.
-     * @param Object            obj     Object to be weighted
-     * @param Array<String>     fields  Object's fields to find matches
-     * @param Array<Integer>    weights Weight of every field
-     */
-    function weight (keywords, obj, fields, weights) {
-        var value = 0;
-        parseKeywords(keywords).forEach(function (keyword) {
-            var pattern = new RegExp(keyword, 'img'); // Global, Multi-line, Case-insensitive
-            fields.forEach(function (field, index) {
-                if (obj.hasOwnProperty(field)) {
-                    var matches = obj[field].match(pattern);
-                    value += matches ? matches.length * weights[index] : 0;
-                }
-            });
-        });
-        return value;
-    }
-
-    function weightFactory (keywords) {
-        return {
-            POST: function (obj) {
-                return weight(keywords, obj, ['title', 'text'], [3, 1]);
-            },
-            PAGE: function (obj) {
-                return weight(keywords, obj, ['title', 'text'], [3, 1]);
-            },
-            CATEGORY: function (obj) {
-                return weight(keywords, obj, ['name', 'slug'], [1, 1]);
-            },
-            TAG: function (obj) {
-                return weight(keywords, obj, ['name', 'slug'], [1, 1]);
-            }
-        };
-    }
-
-    function search (json, keywords) {
-        var WEIGHTS = weightFactory(keywords);
-        var FILTERS = filterFactory(keywords);
-        var posts = json.posts;
-        var pages = json.pages;
-        var tags = json.tags;
-        var categories = json.categories;
-        return {
-            posts: posts.filter(FILTERS.POST).sort(function (a, b) { return WEIGHTS.POST(b) - WEIGHTS.POST(a); }).slice(0, 5),
-            pages: pages.filter(FILTERS.PAGE).sort(function (a, b) { return WEIGHTS.PAGE(b) - WEIGHTS.PAGE(a); }).slice(0, 5),
-            categories: categories.filter(FILTERS.CATEGORY).sort(function (a, b) { return WEIGHTS.CATEGORY(b) - WEIGHTS.CATEGORY(a); }).slice(0, 5),
-            tags: tags.filter(FILTERS.TAG).sort(function (a, b) { return WEIGHTS.TAG(b) - WEIGHTS.TAG(a); }).slice(0, 5)
-        };
-    }
-
-    function searchResultToDOM (searchResult) {
-        $container.empty();
-        for (var key in searchResult) {
-            $container.append(sectionFactory(key.toUpperCase(), searchResult[key]));
-        }
-    }
-
-    function scrollTo ($item) {
-        if ($item.length === 0) return;
-        var wrapperHeight = $wrapper[0].clientHeight;
-        var itemTop = $item.position().top - $wrapper.scrollTop();
-        var itemBottom = $item[0].clientHeight + $item.position().top;
-        if (itemBottom > wrapperHeight + $wrapper.scrollTop()) {
-            $wrapper.scrollTop(itemBottom - $wrapper[0].clientHeight);
-        }
-        if (itemTop < 0) {
-            $wrapper.scrollTop($item.position().top);
-        }
-    }
-
-    function selectItemByDiff (value) {
-        var $items = $.makeArray($container.find('.ins-selectable'));
-        var prevPosition = -1;
-        $items.forEach(function (item, index) {
-            if ($(item).hasClass('active')) {
-                prevPosition = index;
-                return;
-            }
-        });
-        var nextPosition = ($items.length + prevPosition + value) % $items.length;
-        $($items[prevPosition]).removeClass('active');
-        $($items[nextPosition]).addClass('active');
-        scrollTo($($items[nextPosition]));
-    }
-
-    function gotoLink ($item) {
-        if ($item && $item.length) {
-            location.href = $item.attr('data-url');
-        }
-    }
-
-    $.getJSON(CONFIG.CONTENT_URL, function (json) {
-        if (location.hash.trim() === '#ins-search') {
-            $main.addClass('show');
-        }
-        $input.on('input', function () {
-            var keywords = $(this).val();
-            searchResultToDOM(search(json, keywords));
-        });
-        $input.trigger('input');
+    ranges.forEach((r) => {
+      if (!last || r[0] > last[1]) {
+        result.push((last = r));
+      } else if (r[1] > last[1]) {
+        last[1] = r[1];
+      }
     });
 
-    var touch = false;
-    $(document).on('click focus', '.navbar-main .search', function () {
-        $main.addClass('show');
-        $main.find('.ins-search-input').focus();
-    }).on('click touchend', '.ins-search-item', function (e) {
-        if (e.type !== 'click' && !touch) {
-            return;
-        }
-        gotoLink($(this));
-        touch = false;
-    }).on('click touchend', '.ins-close', function (e) {
-        if (e.type !== 'click' && !touch) {
-            return;
-        }
-        $('.navbar-main').css('pointer-events', 'none');
-        setTimeout(function(){
-            $('.navbar-main').css('pointer-events', 'auto');
-        }, 400);
-        $main.removeClass('show');
-        touch = false;
-    }).on('keydown', function (e) {
-        if (!$main.hasClass('show')) return;
-        switch (e.keyCode) {
-            case 27: // ESC
-                $main.removeClass('show'); break;
-            case 38: // UP
-                selectItemByDiff(-1); break;
-            case 40: // DOWN
-                selectItemByDiff(1); break;
-            case 13: //ENTER
-                gotoLink($container.find('.ins-selectable.active').eq(0)); break;
-        }
-    }).on('touchstart', function (e) {
-        touch = true;
-    }).on('touchmove', function (e) {
-        touch = false;
+    return result;
+  }
+
+  // The search content is plain text, so escape it before showing it as HTML
+  function escapeHTML(text) {
+    return text.replace(/[&<>"']/g, (char) => {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char];
     });
-})(jQuery, window.INSIGHT_CONFIG);
+  }
+
+  function escapeRegExp(text) {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function findAndHighlight(text, matches, maxlen) {
+    if (!text) {
+      return text;
+    }
+    if (!Array.isArray(matches) || !matches.length) {
+      return escapeHTML(maxlen ? text.slice(0, maxlen) : text);
+    }
+    const indices = matches
+      .map((match) => {
+        // Match the original text case-insensitively, as the lowercase of some characters, such as
+        // "İ", is longer, and its indices would not fit the original text
+        const found = match ? new RegExp(escapeRegExp(match), 'i').exec(text) : null;
+        if (!found) {
+          return null;
+        }
+        return [found.index, found.index + found[0].length];
+      })
+      .filter((match) => {
+        return match !== null;
+      })
+      .sort((a, b) => {
+        return a[0] - b[0] || a[1] - b[1];
+      });
+
+    if (!indices.length) {
+      return escapeHTML(maxlen ? text.slice(0, maxlen) : text);
+    }
+
+    let result = '';
+    let last = 0;
+    const ranges = merge(indices);
+    const sumRange = [ranges[0][0], ranges[ranges.length - 1][1]];
+    if (maxlen && maxlen < sumRange[1]) {
+      last = sumRange[0];
+    }
+
+    for (let i = 0; i < ranges.length; i++) {
+      const range = ranges[i];
+      result += escapeHTML(
+        text.slice(last, maxlen ? Math.min(range[0], sumRange[0] + maxlen) : range[0]),
+      );
+      if (maxlen && range[0] >= sumRange[0] + maxlen) {
+        break;
+      }
+      result += '<em>' + escapeHTML(text.slice(range[0], range[1])) + '</em>';
+      last = range[1];
+      if (i === ranges.length - 1) {
+        if (maxlen) {
+          result += escapeHTML(
+            text.slice(range[1], Math.min(text.length, sumRange[0] + maxlen + 1)),
+          );
+        } else {
+          result += escapeHTML(text.slice(range[1]));
+        }
+      }
+    }
+
+    return result;
+  }
+
+  function searchItem(icon, title, slug, preview, url) {
+    title = title != null && title !== '' ? title : escapeHTML(translation.untitled);
+    const subtitle = slug
+      ? '<span class="searchbox-result-title-secondary">(' + slug + ')</span>'
+      : '';
+
+    return `<a class="searchbox-result-item" href="${escapeHTML(url)}">
+            <span class="searchbox-result-icon">
+                <i class="fa fa-${icon}"></i>
+            </span>
+            <span class="searchbox-result-content">
+                <span class="searchbox-result-title">
+                    ${title}
+                    ${subtitle}
+                </span>
+                ${preview ? '<span class="searchbox-result-preview">' + preview + '</span>' : ''}
+            </span>
+        </a>`;
+  }
+
+  function sectionFactory(keywords, type, array) {
+    let $searchItems;
+    if (array.length === 0) return null;
+    const sectionTitle = translation[type.toLowerCase()];
+    switch (type) {
+      case 'POSTS':
+      case 'PAGES':
+        $searchItems = array.map((item) => {
+          const title = findAndHighlight(item.title, keywords);
+          const text = findAndHighlight(item.text, keywords, 100);
+          return searchItem('file', title, null, text, item.link);
+        });
+        break;
+      case 'CATEGORIES':
+      case 'TAGS':
+        $searchItems = array.map((item) => {
+          const name = findAndHighlight(item.name, keywords);
+          const slug = findAndHighlight(item.slug, keywords);
+          return searchItem(type === 'CATEGORIES' ? 'folder' : 'tag', name, slug, null, item.link);
+        });
+        break;
+      default:
+        return null;
+    }
+    return section(sectionTitle).append($searchItems);
+  }
+
+  function searchResultToDOM(keywords, searchResult) {
+    $container.empty();
+    for (const key in searchResult) {
+      $container.append(sectionFactory(keywords, key.toUpperCase(), searchResult[key]));
+    }
+  }
+
+  function scrollTo($item) {
+    if ($item.length === 0) return;
+    const wrapperHeight = $container[0].clientHeight;
+    const itemTop = $item.position().top - $container.scrollTop();
+    const itemBottom = $item[0].clientHeight + $item.position().top;
+    if (itemBottom > wrapperHeight + $container.scrollTop()) {
+      $container.scrollTop(itemBottom - $container[0].clientHeight);
+    }
+    if (itemTop < 0) {
+      $container.scrollTop($item.position().top);
+    }
+  }
+
+  function selectItemByDiff(value) {
+    const $items = $.makeArray($container.find('.searchbox-result-item'));
+    let prevPosition = -1;
+    $items.forEach((item, index) => {
+      if ($(item).hasClass('active')) {
+        prevPosition = index;
+      }
+    });
+    const nextPosition = ($items.length + prevPosition + value) % $items.length;
+    $($items[prevPosition]).removeClass('active');
+    $($items[nextPosition]).addClass('active');
+    scrollTo($($items[nextPosition]));
+  }
+
+  function gotoLink($item) {
+    if ($item && $item.length) {
+      location.href = $item.attr('href');
+    }
+  }
+
+  $.getJSON(config.contentUrl, (json) => {
+    if (!controller.isCurrent()) return;
+    if (location.hash.trim() === '#insight-search') {
+      $main.addClass('show');
+    }
+    $input.on('input.insightSearch', function () {
+      const result = search(json, $(this).val());
+      searchResultToDOM(result.keywords, result.results);
+    });
+    $input.trigger('input');
+  });
+
+  let touch = false;
+  $(document)
+    .on('click.insightSearch touchend.insightSearch', '.searchbox-result-item', function (e) {
+      if (!controller.isCurrent()) return;
+      if (e.type !== 'click' && !touch) {
+        return;
+      }
+      gotoLink($(this));
+      touch = false;
+    })
+    .on('touchstart.insightSearch', () => {
+      touch = true;
+    })
+    .on('touchmove.insightSearch', () => {
+      touch = false;
+    });
+}

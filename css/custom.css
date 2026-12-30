@@ -1,0 +1,24 @@
+/* Site-level style overrides for hexo-theme-icarus. Loaded by scripts/custom.js. */
+
+/* Code font: Roboto Mono instead of the theme's Source Code Pro */
+code,
+pre,
+figure.highlight figcaption span {
+  font-family: "Roboto Mono", monospace, "Microsoft YaHei";
+}
+
+/* Code block font size (theme default: .85em) */
+article.article .content pre {
+  font-size: 0.9rem;
+}
+
+/* Logo height in the navbar and footer (theme default: 1.75rem) */
+.navbar-logo img,
+.footer-logo img {
+  max-height: 2rem;
+}
+
+/* Site title shown after the navbar logo */
+.navbar-logo .navbar-logo-text {
+  margin-left: 0.5rem;
+}
